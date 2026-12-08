@@ -1,0 +1,44 @@
+name: Publish Windows Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@baa11fbfe1d6520db94683bd5c7a3818018e4309 # v5.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build and verify release
+        shell: pwsh
+        env:
+          DOTNET_ROLL_FORWARD: LatestMajor
+        run: .\release.ps1 -Version $env:GITHUB_REF_NAME
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $repo = $env:GITHUB_REPOSITORY
+          $notes = Join-Path 'releases' "$tag.md"
+          $assets = @(Get-ChildItem -LiteralPath (Join-Path 'dist' $tag) -File | Select-Object -ExpandProperty FullName)
+          $arguments = @('release', 'create', $tag) + $assets + @('--repo', $repo, '--verify-tag', '--title', "Neko Player $tag", '--draft')
+          if (Test-Path -LiteralPath $notes) { $arguments += @('--notes-file', $notes) }
+          else { $arguments += '--generate-notes' }
+          gh @arguments
+          if ($LASTEXITCODE -ne 0) { throw "创建发布失败。" }
+          gh release edit $tag --repo $repo --draft=false --latest
+          if ($LASTEXITCODE -ne 0) { throw "公开发布失败。" }
